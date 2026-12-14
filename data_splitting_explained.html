@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the data is split — acoustic blockage pipeline</title>
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>
+  .c-train{background:#16a34a;color:#fff}
+  .c-val{background:#f59e0b;color:#1f1300}
+  .c-test{background:#2563eb;color:#fff}
+  .c-off{background:repeating-linear-gradient(45deg,transparent 0 4px,rgba(127,127,127,.18) 4px 8px);color:var(--muted-foreground);border:1px dashed var(--border)}
+  .c-all{background:var(--secondary);color:var(--secondary-foreground)}
+  .cell{border-radius:6px;min-width:42px;height:46px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;font-weight:600;transition:all .25s;position:relative}
+  .cell.leak{outline:2px solid #ef4444;outline-offset:1px}
+  .dots{display:grid;grid-template-columns:repeat(5,7px);gap:2px;margin-top:2px}
+  .dot{width:7px;height:7px;border-radius:50%}
+  .d-train{background:#16a34a}.d-val{background:#f59e0b}.d-test{background:#2563eb}.d-off{background:rgba(127,127,127,.35)}
+  .cell.has-dots{background:var(--card);border:1px solid var(--border);color:var(--foreground)}
+  .tab{white-space:nowrap;padding:6px 12px;border-radius:999px;font-size:13px;border:1px solid var(--border);color:var(--muted-foreground);cursor:pointer}
+  .tab.active{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+  .btn{padding:4px 10px;border-radius:6px;border:1px solid var(--border);font-size:12px;cursor:pointer;background:var(--card)}
+  .btn.active{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+  .prose-s p{margin:.4rem 0}.prose-s li{margin:.2rem 0}
+  .prose-s code{font-family:ui-monospace,monospace;font-size:12px;color:var(--code-foreground);background:var(--secondary);padding:0 4px;border-radius:4px}
+  table.t{border-collapse:collapse;width:100%;font-size:13px}
+  table.t th,table.t td{border:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top}
+  table.t th{background:var(--secondary)}
+</style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased">
+<div class="max-w-6xl mx-auto p-4 space-y-4">
+
+  <header class="space-y-1">
+    <h1 class="text-xl font-bold">How the data is split into Train / Validation / Test</h1>
+    <p class="text-[var(--muted-foreground)] text-sm">Notebook: <code>acoustic_spectrogram_ml_pipeline1.ipynb</code> — Sections 10.2, 10.3, 11.7. 36 physical setups (<code>sample_id</code>) × 10 repeats = 360 rows.</p>
+  </header>
+
+  <nav id="tabs" class="flex gap-2 overflow-x-auto pb-1"></nav>
+
+  <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <!-- grid + controls -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="title" class="font-semibold text-base"></h2>
+        <div id="controls" class="flex flex-wrap gap-2 items-center"></div>
+      </div>
+      <div class="flex flex-wrap gap-3 text-xs text-[var(--muted-foreground)]">
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded c-train"></span>Train (model is fitted here)</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded c-val"></span>Validation (scored to choose model/settings)</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded c-test"></span>Test (scored once at the end)</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded c-off"></span>Not used in this step</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded" style="outline:2px solid #ef4444"></span>Leakage: same setup on both sides</span>
+      </div>
+      <div class="overflow-x-auto"><div id="grid"></div></div>
+      <div id="stats" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+    </section>
+
+    <!-- explanation -->
+    <aside class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-sm prose-s min-w-0" id="explain"></aside>
+  </div>
+
+  <section id="extra" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-sm prose-s"></section>
+</div>
+
+<script>
+const CLASSES = ['25%','50%','75%','100%'];
+const SEDS = ['Clay','Leaf','Stone'];
+const POS = ['Front','Middle','Rear'];
+const POS_S = {Front:'F',Middle:'M',Rear:'R'};
+
+// ----- the 36 setups -----
+const setups = [];
+CLASSES.forEach((c,ci)=>SEDS.forEach((s,si)=>POS.forEach((p,pi)=>{
+  setups.push({ci,si,pi,cls:c,sed:s,pos:p,
+    id:`sound_sample_${s.toLowerCase()}_${c.replace('%','')}_h_${p.toLowerCase()}`,
+    // Latin square from the notebook (TEST_SHIFT = 0): sediment = SEDS[(class + position) % 3]
+    test: si === (ci+pi)%3});
+})));
+
+// ----- seeded RNG (illustrative; numpy's exact shuffle is not reproduced) -----
+function rng(seed){let a=seed>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function shuffle(arr,r){const a=arr.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+
+// balanced group folds: per class shuffle the 6 train setups and deal them to folds 0,1,2,0,1,2
+function groupFolds(seed){
+  const r=rng(1000+seed), fold={};
+  CLASSES.forEach((c,ci)=>{
+    shuffle(setups.filter(s=>s.ci===ci&&!s.test),r).forEach((s,k)=>fold[s.id]=k%3);
+  });
+  return fold;
+}
+// row-level StratifiedKFold on 240 train rows: per class 60 rows shuffled -> 20 rows per fold
+function rowFolds(seed){
+  const r=rng(2000+seed), f={};
+  CLASSES.forEach((c,ci)=>{
+    const rows=[];setups.filter(s=>s.ci===ci&&!s.test).forEach(s=>{for(let k=0;k<10;k++)rows.push([s.id,k])});
+    shuffle(rows,r).forEach(([id,k],i)=>{(f[id]=f[id]||[])[k]=i%3});
+  });
+  return f;
+}
+// row-level train_test_split(test_size=0.30, stratify=y) on all 360 rows: per class 27 test rows
+function rowSplit(seed){
+  const r=rng(3000+seed), f={};
+  CLASSES.forEach((c,ci)=>{
+    const rows=[];setups.filter(s=>s.ci===ci).forEach(s=>{for(let k=0;k<10;k++)rows.push([s.id,k])});
+    shuffle(rows,r).forEach(([id,k],i)=>{(f[id]=f[id]||[])[k]= i<27?'test':'train'});
+  });
+  return f;
+}
+
+const state={tab:'overview',fold:0,repeat:1,seed:1,round:0};
+
+// ----- tab definitions -----
+const TABS = {
+ overview:{name:'0 · The dataset',title:'All 36 setups (each box = 1 sample_id = 10 recordings)',
+   role:s=>'all',
+   explain:`
+   <h3 class="font-semibold">What one box means</h3>
+   <p>Each box is one <b>physical setup</b> (<code>sample_id</code>), e.g. <code>sound_sample_clay_75_h_front</code>. You recorded it <b>10 times</b> (<code>repeat_id</code> 1–10), so each box holds <b>10 rows</b>.</p>
+   <p>Design: 4 blockage levels × 3 sediments × 3 positions = <b>36 setups</b> → 360 rows, 90 rows per class (perfectly balanced).</p>
+   <h3 class="font-semibold mt-3">Why splitting is tricky here</h3>
+   <ul class="list-disc pl-5">
+    <li>The 10 repeats of a box are <b>near-copies</b> (Section 4.1: 94–99.9 % of feature variance is <i>between</i> setups). So you really have ~36 independent observations, not 360.</li>
+    <li>If repeats of one box land in both train and test, the model only has to <b>recognise the box</b>, not judge blockage. Scores become fake-high.</li>
+    <li>Rule used everywhere in the notebook: <b>a whole box always moves together</b> (group by <code>sample_id</code>).</li>
+   </ul>
+   <h3 class="font-semibold mt-3">What the model sees from each row</h3>
+   <ul class="list-disc pl-5">
+    <li><b>Target:</b> <code>blockage_percent</code></li>
+    <li><b>Set E (final):</b> 16 early-window STFT dB features (300–1800 Hz) + <code>position_tof_m</code></li>
+    <li><b>Set A:</b> 32 STFT (early+late) + <code>position_tof_m</code>; <b>Set B:</b> Set A + <code>sediment_type</code></li>
+    <li><b>Never used as input:</b> <code>sample_id</code>, <code>repeat_id</code>, <code>trial_folder</code>, <code>position_label</code>, <code>position_true_m</code></li>
+   </ul>`},
+ outer:{name:'1 · Train / Test split',title:'Step 1 (Section 10.2): Latin-square hold-out — 24 train setups / 12 test setups',
+   role:s=>s.test?'test':'train',
+   explain:`
+   <h3 class="font-semibold">How the 12 test boxes are chosen</h3>
+   <p>Not random. For every blockage class, pick <b>3 test setups: one Front, one Middle, one Rear</b>, and rotate the sediment so they are <b>one Clay, one Leaf, one Stone</b>:</p>
+   <p class="font-mono text-xs bg-[var(--secondary)] rounded p-2">sediment = SEDS[(class_index + position_index + TEST_SHIFT) % 3]<br>TEST_SHIFT = 0 (fixed before modelling)</p>
+   <p>That is why the blue boxes form a <b>diagonal pattern</b> — a Latin square.</p>
+   <h3 class="font-semibold mt-3">Result</h3>
+   <ul class="list-disc pl-5">
+    <li><b>Test:</b> 12 setups = 120 rows (3 per class, 30 rows per class). Inside each class the 3 test boxes cover every position once and every sediment once.</li>
+    <li><b>Train:</b> 24 setups = 240 rows (6 per class). Inside each class: 2 Front / 2 Middle / 2 Rear and 2 Clay / 2 Leaf / 2 Stone.</li>
+    <li><b>Shared setups = 0.</b></li>
+   </ul>
+   <h3 class="font-semibold mt-3">Why not the usual tools?</h3>
+   <ul class="list-disc pl-5">
+    <li><code>train_test_split(test_size=0.3)</code> splits <b>rows</b> → 35/36 setups end up on both sides (see tab 4).</li>
+    <li><code>StratifiedGroupKFold</code> keeps groups but balanced classes only roughly: it gave 3/<b>1</b>/3/<b>5</b> test setups per class.</li>
+   </ul>
+   <p class="mt-2">The blue boxes are <b>locked away</b> until Section 11.4 and scored exactly once.</p>`},
+ groupcv:{name:'2 · Group CV (validation)',title:'Step 2 (Section 10.3): balanced group 3-fold CV inside the 24 train setups',
+   role:s=>{ if(s.test) return 'off'; return state.folds[s.id]===state.fold?'val':'train'; },
+   controls:()=>`
+     <span class="text-xs text-[var(--muted-foreground)]">Fold</span>
+     ${[0,1,2].map(k=>`<button class="btn ${state.fold===k?'active':''}" onclick="setFold(${k})">${k+1}</button>`).join('')}
+     <span class="text-xs text-[var(--muted-foreground)] ml-2">Repeat</span>
+     <input type="range" min="1" max="10" value="${state.repeat}" oninput="setRepeat(this.value)" class="accent-[var(--primary)] w-24">
+     <span class="font-mono text-xs">${state.repeat}/10</span>`,
+   explain:`
+   <h3 class="font-semibold">Where validation data comes from</h3>
+   <p>There is <b>no fixed validation set</b>. Validation boxes are taken <b>from the 24 train boxes</b>, in turn. The blue test boxes are greyed out — CV never touches them.</p>
+   <h3 class="font-semibold mt-3">How folds are built (<code>make_balanced_group_folds</code>)</h3>
+   <ol class="list-decimal pl-5">
+    <li>Take the 6 train setups of one class.</li>
+    <li>Shuffle them (seed = <code>RANDOM_STATE + repeat</code>).</li>
+    <li>Deal them out: fold 1, 2, 3, 1, 2, 3 → <b>2 setups per class per fold</b>.</li>
+    <li>Do this for all 4 classes → each fold = 8 setups = 80 rows.</li>
+   </ol>
+   <h3 class="font-semibold mt-3">One CV round</h3>
+   <ul class="list-disc pl-5">
+    <li><b>Green:</b> 16 setups / 160 rows → fit scaler, encoder, correlation filter and model.</li>
+    <li><b>Amber:</b> 8 setups / 80 rows → predict and score (macro-F1, accuracy, within-1).</li>
+    <li>Click Fold 1→2→3: every train box is validated exactly once.</li>
+   </ul>
+   <h3 class="font-semibold mt-3">Why 10 repeats?</h3>
+   <p>8 validation setups is tiny, so the score depends on which boxes happen to be together. <code>cv_grp_repeated</code> reshuffles 10 times → <b>10 × 3 = 30 rounds</b>. Move the <i>Repeat</i> slider to see different assignments. Models are compared on the mean ± SE of these 30 rounds (1-SE rule).</p>
+   <p class="text-xs text-[var(--muted-foreground)] mt-2">Note: the exact boxes in each fold come from numpy's RNG; this page uses its own RNG, so the <i>pattern</i> (2 per class, 0 leakage) is exact but the specific boxes are illustrative.</p>`},
+ rowcv:{name:'3 · Row-level CV (wrong)',title:'Diagnostic only: row-level StratifiedKFold (cv_row) — 10 dots = the 10 repeats of a setup',
+   dots:true,
+   dotRole:(s,k)=>{ if(s.test) return 'off'; return state.rf[s.id][k]===state.fold?'val':'train'; },
+   controls:()=>`
+     <span class="text-xs text-[var(--muted-foreground)]">Fold</span>
+     ${[0,1,2].map(k=>`<button class="btn ${state.fold===k?'active':''}" onclick="setFold(${k})">${k+1}</button>`).join('')}
+     <button class="btn ml-2" onclick="reseed()">Reshuffle</button>`,
+   explain:`
+   <h3 class="font-semibold">What changes</h3>
+   <p><code>StratifiedKFold(n_splits=3, shuffle=True)</code> looks at the 240 train <b>rows</b> and ignores <code>sample_id</code>. Each dot is one recording; the repeats of one box are scattered over all 3 folds.</p>
+   <h3 class="font-semibold mt-3">What you see</h3>
+   <ul class="list-disc pl-5">
+    <li>Row counts look identical to group CV: <b>160 train / 80 val</b>, 20 val rows per class.</li>
+    <li>But almost every box has <b>green and amber dots at the same time</b> (red outline) → <b>24/24 setups</b> are in train <i>and</i> validation.</li>
+   </ul>
+   <h3 class="font-semibold mt-3">Why the score lies</h3>
+   <p>To predict an amber dot, the model just finds its green "siblings" from the same pipe (near-identical spectra) and copies their label. It learns <i>"which setup is this?"</i>, not <i>"how blocked is this?"</i></p>
+   <p>Notebook result: row-level CV ≈ <b>98 % accuracy / macro-F1 ≈ 0.95</b> and train–val gap ≈ 0.03, versus group CV ≈ <b>0.55–0.59</b> with gap ≈ 0.45. Kept only to show this effect; never used to pick a model.</p>`},
+ rowsplit:{name:'4 · Row-level train_test_split (wrong)',title:'Not used: train_test_split(test_size=0.30, stratify=y) on all 360 rows',
+   dots:true,
+   dotRole:(s,k)=>state.rs[s.id][k],
+   controls:()=>`<button class="btn" onclick="reseed()">Reshuffle</button>`,
+   explain:`
+   <h3 class="font-semibold">The default hold-out</h3>
+   <p>This is what most tutorials do: shuffle all 360 rows and put 30 % (108 rows, 27 per class) into test.</p>
+   <h3 class="font-semibold mt-3">What you see</h3>
+   <ul class="list-disc pl-5">
+    <li>Each box gets on average 3 blue dots and 7 green dots.</li>
+    <li>Nearly every box (notebook: <b>35 / 36</b>) is on both sides.</li>
+    <li>The "test" therefore measures memory of pipes you already trained on — it says nothing about a <b>new</b> pipe.</li>
+   </ul>
+   <p class="mt-2">Compare with tab 1, where the 12 blue boxes are complete and never seen in training.</p>`},
+ lopo:{name:'5 · Leave-One-Position-Out',title:'Section 11.7: Leave-One-Position-Out (only the 24 train setups)',
+   role:s=>{ if(s.test) return 'off'; return s.pi===state.round?'val':'train'; },
+   controls:()=>`<span class="text-xs text-[var(--muted-foreground)]">Held-out position</span>
+     ${POS.map((p,k)=>`<button class="btn ${state.round===k?'active':''}" onclick="setRound(${k})">${p}</button>`).join('')}`,
+   explain:`
+   <h3 class="font-semibold">The harder question</h3>
+   <p>In group CV every <i>position</i> still appears in training. Here: <b>does the model work at a pipe position it has never heard?</b> (like "Leave-1-Cooler-Out" in the criteria).</p>
+   <ul class="list-disc pl-5">
+    <li>Round 1: train Middle + Rear (16 setups, 160 rows) → evaluate all Front (8 setups, 80 rows).</li>
+    <li>Round 2: train Front + Rear → evaluate Middle.</li>
+    <li>Round 3: train Front + Middle → evaluate Rear.</li>
+   </ul>
+   <p>Uses only the 24 train boxes and each model's best setting from 11.2 (no re-tuning). Test boxes stay locked.</p>
+   <p>Notebook: final model (RandomForest, Set E) LOPO macro-F1 = <b>0.513</b> (criterion 4 needs ≥ 0.90).</p>
+   <p class="text-xs text-[var(--muted-foreground)]">Amber here = the held-out evaluation fold of that round.</p>`},
+ loso:{name:'6 · Leave-One-Sediment-Out',title:'Section 11.7: Leave-One-Sediment-Out stress test (only the 24 train setups)',
+   role:s=>{ if(s.test) return 'off'; return s.si===state.round?'val':'train'; },
+   controls:()=>`<span class="text-xs text-[var(--muted-foreground)]">Held-out sediment</span>
+     ${SEDS.map((p,k)=>`<button class="btn ${state.round===k?'active':''}" onclick="setRound(${k})">${p}</button>`).join('')}`,
+   explain:`
+   <h3 class="font-semibold">Unseen sediment</h3>
+   <p>Same idea, grouped by <code>sediment_type</code>: train on 2 sediments (16 setups), evaluate on the 3rd (8 setups).</p>
+   <ul class="list-disc pl-5">
+    <li>Reported as a <b>stress test only</b> (no pass/fail target).</li>
+    <li>Expected to be hard: sediment explains 36–64 % of variance in many features (Section 8).</li>
+    <li>Set B is not used here — its sediment column is meaningless for a sediment never seen.</li>
+   </ul>`},
+ compare:{name:'7 · Summary',title:'Full pipeline: which data is used where',
+   role:s=>s.test?'test':'train',
+   explain:`
+   <h3 class="font-semibold">Order of events</h3>
+   <ol class="list-decimal pl-5">
+    <li><b>10.2</b> Split 36 → 24 train / 12 test (Latin square). Lock test.</li>
+    <li><b>10.3</b> Define group CV on the 24 train boxes (30 rounds).</li>
+    <li><b>11.2</b> GridSearchCV: every model × setting × feature set scored on the same 30 rounds.</li>
+    <li><b>11.3</b> Pick final model with the 1-SE rule → RandomForest on Set E.</li>
+    <li><b>11.4</b> Refit on all 24 train boxes (240 rows), predict the 12 test boxes <b>once</b>.</li>
+    <li><b>11.7</b> LOPO / LOSO on the 24 train boxes as extra checks.</li>
+   </ol>`}
+};
+
+// ----- rendering -----
+function cellRole(s){return TABS[state.tab].role? TABS[state.tab].role(s):null}
+function renderGrid(){
+  const T=TABS[state.tab];
+  let h=`<table style="border-collapse:separate;border-spacing:4px"><thead><tr><th></th>`;
+  SEDS.forEach(s=>h+=`<th colspan="3" class="text-xs font-semibold text-center pb-1 border-b border-[var(--border)]">${s}</th>`);
+  h+=`</tr><tr><th class="text-xs text-left text-[var(--muted-foreground)] pr-2">Blockage</th>`;
+  SEDS.forEach(()=>POS.forEach(p=>h+=`<th class="text-xs text-[var(--muted-foreground)] font-normal">${p}</th>`));
+  h+=`</tr></thead><tbody>`;
+  CLASSES.forEach((c,ci)=>{
+    h+=`<tr><th class="text-sm font-semibold text-left pr-2">${c}</th>`;
+    setups.filter(s=>s.ci===ci).forEach(s=>{
+      if(T.dots){
+        const roles=[...Array(10)].map((_,k)=>T.dotRole(s,k));
+        const set=new Set(roles.filter(r=>r!=='off'));
+        const leak=set.size>1;
+        h+=`<td><div class="cell has-dots ${leak?'leak':''}" title="${s.id}\n${roles.map((r,k)=>'repeat '+(k+1)+': '+r).join('\n')}">
+          <span>${POS_S[s.pos]}</span><div class="dots">${roles.map(r=>`<span class="dot d-${r}"></span>`).join('')}</div></div></td>`;
+      } else {
+        const r=cellRole(s);
+        h+=`<td><div class="cell c-${r}" title="${s.id}\nrole: ${r} (10 rows)">${POS_S[s.pos]}<span style="font-size:10px;font-weight:400;opacity:.85">${s.sed[0]}·${c}</span></div></td>`;
+      }
+    });
+    h+=`</tr>`;
+  });
+  h+=`</tbody></table>`;
+  document.getElementById('grid').innerHTML=h;
+}
+
+function stats(){
+  const T=TABS[state.tab];
+  const cnt={train:{s:new Set(),r:0},val:{s:new Set(),r:0},test:{s:new Set(),r:0}};
+  setups.forEach(s=>{
+    for(let k=0;k<10;k++){
+      const r=T.dots?T.dotRole(s,k):cellRole(s);
+      if(cnt[r]){cnt[r].s.add(s.id);cnt[r].r++}
+    }
+  });
+  const sides=Object.values(cnt).map(x=>x.s);
+  let shared=0; setups.forEach(s=>{if(sides.filter(x=>x.has(s.id)).length>1)shared++});
+  const box=(label,val,sub,cls)=>`<div class="rounded-lg p-2 border border-[var(--border)] ${cls||''}"><div class="text-xs opacity-80">${label}</div><div class="text-lg font-bold tabular-nums">${val}</div><div class="text-xs opacity-80">${sub}</div></div>`;
+  if(state.tab==='overview'){
+    document.getElementById('stats').innerHTML=box('Setups','36','sample_id')+box('Rows','360','36 × 10 repeats')+box('Per class','9 setups','90 rows')+box('Per setup','10 rows','repeat_id 1–10');
+    return;
+  }
+  const valLabel=(state.tab==='lopo'||state.tab==='loso')?'Held-out (eval)':'Validation';
+  document.getElementById('stats').innerHTML=
+    box('Train',`${cnt.train.s.size} setups`,`${cnt.train.r} rows`,'c-train')+
+    box(valLabel,`${cnt.val.s.size} setups`,`${cnt.val.r} rows`,cnt.val.r?'c-val':'')+
+    box('Test',`${cnt.test.s.size} setups`,`${cnt.test.r} rows`,cnt.test.r?'c-test':'')+
+    box('Leakage',`${shared} / ${new Set(sides.flatMap(x=>[...x])).size}`,'setups on both sides',shared?'':'')
+      .replace('<div class="rounded-lg p-2 border border-[var(--border)] ','<div class="rounded-lg p-2 border '+(shared?'border-red-500 text-red-500 ':'border-[var(--border)] '));
+}
+
+function renderExtra(){
+  const el=document.getElementById('extra');
+  el.innerHTML=`
+  <h2 class="font-semibold text-base mb-2">Comparison of all approaches (numbers from the notebook)</h2>
+  <div class="overflow-x-auto"><table class="t">
+   <tr><th>Approach</th><th>Unit that is split</th><th>Train</th><th>Validation / held-out</th><th>Test</th><th>Shared setups</th><th>Used for</th><th>Score (RF, Set E)</th></tr>
+   <tr><td><b>Latin-square hold-out</b> (10.2)</td><td>setup</td><td>24 setups / 240 rows</td><td>—</td><td>12 setups / 120 rows</td><td>0</td><td>Final honest test (once)</td><td>macro-F1 0.555, acc 59.2 %, within-1 91.7 %, setup acc 7/12</td></tr>
+   <tr><td><b>Balanced group CV</b> <code>cv_grp_repeated</code> (10.3)</td><td>setup</td><td>16 setups / 160 rows</td><td>8 setups / 80 rows</td><td>not touched</td><td>0</td><td>Model + hyper-parameter choice (30 rounds)</td><td>macro-F1 ≈ 0.55–0.59 ± 0.15</td></tr>
+   <tr><td><b>Row-level CV</b> <code>cv_row</code></td><td>row</td><td>160 rows</td><td>80 rows</td><td>not touched</td><td>24 / 24</td><td>Diagnostic only (shows leakage)</td><td>acc ≈ 98 %, macro-F1 ≈ 0.95 (fake)</td></tr>
+   <tr><td><b>Row-level train_test_split</b></td><td>row</td><td>252 rows</td><td>—</td><td>108 rows</td><td>35 / 36</td><td>Not used</td><td>would be inflated</td></tr>
+   <tr><td><b>Leave-One-Position-Out</b> (11.7)</td><td>position</td><td>16 setups (2 positions)</td><td>8 setups (1 position)</td><td>not touched</td><td>0</td><td>Generalisation to a new position</td><td>macro-F1 0.513</td></tr>
+   <tr><td><b>Leave-One-Sediment-Out</b> (11.7)</td><td>sediment</td><td>16 setups (2 sediments)</td><td>8 setups (1 sediment)</td><td>not touched</td><td>0</td><td>Stress test only</td><td>see 11.7 output</td></tr>
+  </table></div>
+  <h3 class="font-semibold mt-4">Nesting at a glance</h3>
+  <pre class="text-xs font-mono bg-[var(--secondary)] rounded p-3 overflow-x-auto">360 rows = 36 setups
+├── TEST  : 12 setups / 120 rows  (Latin square, locked until 11.4)
+└── TRAIN : 24 setups / 240 rows
+     ├── cv_grp_repeated : 10 shuffles × 3 folds = 30 rounds
+     │     each round → fit on 16 setups (160 rows) │ validate on 8 setups (80 rows)
+     ├── pick best model/setting (mean macro-F1, 1-SE rule) → RandomForest, Set E
+     ├── refit on all 24 setups (240 rows) → predict TEST once
+     └── 11.7 extra checks on the 24 setups: LOPO (3 rounds), LOSO (3 rounds)</pre>
+  <h3 class="font-semibold mt-4">Key idea in one sentence</h3>
+  <p>The model must always be scored on <b>pipes it has never heard</b> — so the thing you split must be the <b>setup</b> (or position / sediment), never the individual recording.</p>`;
+}
+
+function render(){
+  const T=TABS[state.tab];
+  document.getElementById('tabs').innerHTML=Object.entries(TABS).map(([k,t])=>`<button class="tab ${state.tab===k?'active':''}" onclick="setTab('${k}')">${t.name}</button>`).join('');
+  document.getElementById('title').textContent=T.title;
+  document.getElementById('controls').innerHTML=T.controls?T.controls():'';
+  document.getElementById('explain').innerHTML=T.explain;
+  renderGrid(); stats();
+}
+function setTab(k){state.tab=k;state.fold=0;state.round=0;render()}
+function setFold(k){state.fold=k;render()}
+function setRound(k){state.round=k;render()}
+function setRepeat(v){state.repeat=+v;state.folds=groupFolds(state.repeat);render()}
+function reseed(){state.seed++;state.rf=rowFolds(state.seed);state.rs=rowSplit(state.seed);render()}
+
+state.folds=groupFolds(1); state.rf=rowFolds(1); state.rs=rowSplit(1);
+renderExtra(); render();
+</script>
+</body>
+</html>
