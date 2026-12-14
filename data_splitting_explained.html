@@ -33,7 +33,7 @@
 
   <header class="space-y-1">
     <h1 class="text-xl font-bold">How the data is split into Train / Validation / Test</h1>
-    <p class="text-[var(--muted-foreground)] text-sm">Notebook: <code>acoustic_spectrogram_ml_pipeline1.ipynb</code> — Sections 10.2, 10.3, 11.7. 36 physical setups (<code>sample_id</code>) × 10 repeats = 360 rows.</p>
+    <p class="text-[var(--muted-foreground)] text-sm">Notebook: <code>acoustic_spectrogram_ml_pipeline1.ipynb</code>. 36 physical setups (<code>sample_id</code>) × 10 repeats = 360 rows.</p>
   </header>
 
   <nav id="tabs" class="flex gap-2 overflow-x-auto pb-1"></nav>
@@ -121,7 +121,7 @@ const TABS = {
    <p>Design: 4 blockage levels × 3 sediments × 3 positions = <b>36 setups</b> → 360 rows, 90 rows per class (perfectly balanced).</p>
    <h3 class="font-semibold mt-3">Why splitting is tricky here</h3>
    <ul class="list-disc pl-5">
-    <li>The 10 repeats of a box are <b>near-copies</b> (Section 4.1: 94–99.9 % of feature variance is <i>between</i> setups). So you really have ~36 independent observations, not 360.</li>
+    <li>The 10 repeats of a box are <b>near-copies</b> (94–99.9 % of feature variance is <i>between</i> setups). So you really have ~36 independent observations, not 360.</li>
     <li>If repeats of one box land in both train and test, the model only has to <b>recognise the box</b>, not judge blockage. Scores become fake-high.</li>
     <li>Rule used everywhere in the notebook: <b>a whole box always moves together</b> (group by <code>sample_id</code>).</li>
    </ul>
@@ -132,7 +132,7 @@ const TABS = {
     <li><b>Set A:</b> 32 STFT (early+late) + <code>position_tof_m</code>; <b>Set B:</b> Set A + <code>sediment_type</code></li>
     <li><b>Never used as input:</b> <code>sample_id</code>, <code>repeat_id</code>, <code>trial_folder</code>, <code>position_label</code>, <code>position_true_m</code></li>
    </ul>`},
- outer:{name:'1 · Train / Test split',title:'Step 1 (Section 10.2): Latin-square hold-out — 24 train setups / 12 test setups',
+ outer:{name:'1 · Train / Test split',title:'Latin-square hold-out — 24 train setups / 12 test setups',
    role:s=>s.test?'test':'train',
    explain:`
    <h3 class="font-semibold">How the 12 test boxes are chosen</h3>
@@ -150,8 +150,8 @@ const TABS = {
     <li><code>train_test_split(test_size=0.3)</code> splits <b>rows</b> → 35/36 setups end up on both sides (see tab 4).</li>
     <li><code>StratifiedGroupKFold</code> keeps groups but balanced classes only roughly: it gave 3/<b>1</b>/3/<b>5</b> test setups per class.</li>
    </ul>
-   <p class="mt-2">The blue boxes are <b>locked away</b> until Section 11.4 and scored exactly once.</p>`},
- groupcv:{name:'2 · Group CV (validation)',title:'Step 2 (Section 10.3): balanced group 3-fold CV inside the 24 train setups',
+   <p class="mt-2">The blue boxes are <b>locked away</b> until final testing and scored exactly once.</p>`},
+ groupcv:{name:'2 · Group CV (validation)',title:'Balanced group 3-fold CV inside the 24 train setups',
    role:s=>{ if(s.test) return 'off'; return state.folds[s.id]===state.fold?'val':'train'; },
    controls:()=>`
      <span class="text-xs text-[var(--muted-foreground)]">Fold</span>
@@ -210,7 +210,7 @@ const TABS = {
     <li>The "test" therefore measures memory of pipes you already trained on — it says nothing about a <b>new</b> pipe.</li>
    </ul>
    <p class="mt-2">Compare with tab 1, where the 12 blue boxes are complete and never seen in training.</p>`},
- lopo:{name:'5 · Leave-One-Position-Out',title:'Section 11.7: Leave-One-Position-Out (only the 24 train setups)',
+ lopo:{name:'5 · Leave-One-Position-Out',title:'Leave-One-Position-Out (only the 24 train setups)',
    role:s=>{ if(s.test) return 'off'; return s.pi===state.round?'val':'train'; },
    controls:()=>`<span class="text-xs text-[var(--muted-foreground)]">Held-out position</span>
      ${POS.map((p,k)=>`<button class="btn ${state.round===k?'active':''}" onclick="setRound(${k})">${p}</button>`).join('')}`,
@@ -225,7 +225,7 @@ const TABS = {
    <p>Uses only the 24 train boxes and each model's best setting from 11.2 (no re-tuning). Test boxes stay locked.</p>
    <p>Notebook: final model (RandomForest, Set E) LOPO macro-F1 = <b>0.513</b> (criterion 4 needs ≥ 0.90).</p>
    <p class="text-xs text-[var(--muted-foreground)]">Amber here = the held-out evaluation fold of that round.</p>`},
- loso:{name:'6 · Leave-One-Sediment-Out',title:'Section 11.7: Leave-One-Sediment-Out stress test (only the 24 train setups)',
+ loso:{name:'6 · Leave-One-Sediment-Out',title:'Leave-One-Sediment-Out stress test (only the 24 train setups)',
    role:s=>{ if(s.test) return 'off'; return s.si===state.round?'val':'train'; },
    controls:()=>`<span class="text-xs text-[var(--muted-foreground)]">Held-out sediment</span>
      ${SEDS.map((p,k)=>`<button class="btn ${state.round===k?'active':''}" onclick="setRound(${k})">${p}</button>`).join('')}`,
@@ -234,7 +234,7 @@ const TABS = {
    <p>Same idea, grouped by <code>sediment_type</code>: train on 2 sediments (16 setups), evaluate on the 3rd (8 setups).</p>
    <ul class="list-disc pl-5">
     <li>Reported as a <b>stress test only</b> (no pass/fail target).</li>
-    <li>Expected to be hard: sediment explains 36–64 % of variance in many features (Section 8).</li>
+    <li>Expected to be hard: sediment explains 36–64 % of variance in many features.</li>
     <li>Set B is not used here — its sediment column is meaningless for a sediment never seen.</li>
    </ul>`},
  compare:{name:'7 · Summary',title:'Full pipeline: which data is used where',
@@ -311,12 +311,12 @@ function renderExtra(){
   <h2 class="font-semibold text-base mb-2">Comparison of all approaches (numbers from the notebook)</h2>
   <div class="overflow-x-auto"><table class="t">
    <tr><th>Approach</th><th>Unit that is split</th><th>Train</th><th>Validation / held-out</th><th>Test</th><th>Shared setups</th><th>Used for</th><th>Score (RF, Set E)</th></tr>
-   <tr><td><b>Latin-square hold-out</b> (10.2)</td><td>setup</td><td>24 setups / 240 rows</td><td>—</td><td>12 setups / 120 rows</td><td>0</td><td>Final honest test (once)</td><td>macro-F1 0.555, acc 59.2 %, within-1 91.7 %, setup acc 7/12</td></tr>
-   <tr><td><b>Balanced group CV</b> <code>cv_grp_repeated</code> (10.3)</td><td>setup</td><td>16 setups / 160 rows</td><td>8 setups / 80 rows</td><td>not touched</td><td>0</td><td>Model + hyper-parameter choice (30 rounds)</td><td>macro-F1 ≈ 0.55–0.59 ± 0.15</td></tr>
+   <tr><td><b>Latin-square hold-out</b></td><td>setup</td><td>24 setups / 240 rows</td><td>—</td><td>12 setups / 120 rows</td><td>0</td><td>Final honest test (once)</td><td>macro-F1 0.555, acc 59.2 %, within-1 91.7 %, setup acc 7/12</td></tr>
+   <tr><td><b>Balanced group CV</b> <code>cv_grp_repeated</code></td><td>setup</td><td>16 setups / 160 rows</td><td>8 setups / 80 rows</td><td>not touched</td><td>0</td><td>Model + hyper-parameter choice (30 rounds)</td><td>macro-F1 ≈ 0.55–0.59 ± 0.15</td></tr>
    <tr><td><b>Row-level CV</b> <code>cv_row</code></td><td>row</td><td>160 rows</td><td>80 rows</td><td>not touched</td><td>24 / 24</td><td>Diagnostic only (shows leakage)</td><td>acc ≈ 98 %, macro-F1 ≈ 0.95 (fake)</td></tr>
    <tr><td><b>Row-level train_test_split</b></td><td>row</td><td>252 rows</td><td>—</td><td>108 rows</td><td>35 / 36</td><td>Not used</td><td>would be inflated</td></tr>
-   <tr><td><b>Leave-One-Position-Out</b> (11.7)</td><td>position</td><td>16 setups (2 positions)</td><td>8 setups (1 position)</td><td>not touched</td><td>0</td><td>Generalisation to a new position</td><td>macro-F1 0.513</td></tr>
-   <tr><td><b>Leave-One-Sediment-Out</b> (11.7)</td><td>sediment</td><td>16 setups (2 sediments)</td><td>8 setups (1 sediment)</td><td>not touched</td><td>0</td><td>Stress test only</td><td>see 11.7 output</td></tr>
+   <tr><td><b>Leave-One-Position-Out</b></td><td>position</td><td>16 setups (2 positions)</td><td>8 setups (1 position)</td><td>not touched</td><td>0</td><td>Generalisation to a new position</td><td>macro-F1 0.513</td></tr>
+   <tr><td><b>Leave-One-Sediment-Out</b></td><td>sediment</td><td>16 setups (2 sediments)</td><td>8 setups (1 sediment)</td><td>not touched</td><td>0</td><td>Stress test only</td><td>—</td></tr>
   </table></div>
   <h3 class="font-semibold mt-4">Nesting at a glance</h3>
   <pre class="text-xs font-mono bg-[var(--secondary)] rounded p-3 overflow-x-auto">360 rows = 36 setups

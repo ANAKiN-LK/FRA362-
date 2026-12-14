@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How PCA works — acoustic blockage pipeline</title>
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>
+  .tab{white-space:nowrap;padding:6px 12px;border-radius:999px;font-size:13px;border:1px solid var(--border);color:var(--muted-foreground);cursor:pointer}
+  .tab.active{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+  .btn{padding:4px 10px;border-radius:6px;border:1px solid var(--border);font-size:12px;cursor:pointer;background:var(--card);color:var(--foreground)}
+  .btn.active{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+  .prose-s p{margin:.45rem 0}.prose-s li{margin:.25rem 0}
+  .prose-s code{font-family:ui-monospace,monospace;font-size:12px;color:var(--code-foreground);background:var(--secondary);padding:0 4px;border-radius:4px}
+  svg text{font-family:inherit}
+</style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased">
+<div class="max-w-6xl mx-auto p-4 space-y-4">
+
+  <header class="space-y-1">
+    <h1 class="text-xl font-bold">How PCA (Principal Component Analysis) Works on Your 32 STFT Features</h1>
+    <p class="text-[var(--muted-foreground)] text-sm">Notebook: <code>acoustic_spectrogram_ml_pipeline1.ipynb</code> — Section 10.7 (<code>Set C</code>). Fitted on the 24 Train setups (240 rows), projected across all 36 setups.</p>
+  </header>
+
+  <nav id="tabs" class="flex gap-2 overflow-x-auto pb-1"></nav>
+
+  <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="title" class="font-semibold text-base"></h2>
+        <div id="controls" class="flex flex-wrap gap-2 items-center"></div>
+      </div>
+      <div id="visual" class="w-full overflow-x-auto"></div>
+      <div id="stats" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+    </section>
+    <aside class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-sm prose-s min-w-0" id="explain"></aside>
+  </div>
+
+</div>
+
+<script>
+const PCA_DATA = {"evr": [52.77, 17.4, 11.68, 5.87, 3.46, 3.18, 1.57, 1.12, 0.66, 0.54, 0.47, 0.34, 0.28, 0.16, 0.13, 0.11, 0.08, 0.06, 0.04, 0.02, 0.02, 0.01, 0.01, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "eig": [16.957, 5.593, 3.753, 1.887, 1.112, 1.022, 0.503, 0.359, 0.212, 0.172, 0.151, 0.108, 0.09, 0.051, 0.042, 0.036, 0.025, 0.019, 0.012, 0.008, 0.006, 0.003, 0.003, 0.002, 0.002, 0.001, 0.001, 0.001, 0.001, 0.001, 0.0, 0.0], "loadings": [[0.163, 0.172, 0.179, 0.185, 0.178, 0.182, 0.184, 0.196, 0.208, 0.216, 0.213, 0.19, 0.176, 0.159, 0.15, 0.125, 0.111, 0.099, 0.179, 0.187, 0.196, 0.191, 0.186, 0.203, 0.206, 0.195, 0.174, 0.166, 0.156, 0.151, 0.16, 0.154], [-0.257, -0.189, -0.264, -0.236, -0.234, -0.166, -0.149, -0.108, -0.078, -0.069, -0.07, -0.081, -0.05, -0.09, -0.102, -0.128, -0.051, 0.04, -0.046, 0.008, -0.002, 0.053, 0.115, 0.159, 0.192, 0.213, 0.246, 0.268, 0.299, 0.31, 0.285, 0.26], [0.035, -0.001, -0.051, -0.072, -0.178, -0.246, -0.253, -0.254, -0.199, -0.089, 0.114, 0.253, 0.275, 0.332, 0.334, 0.282, 0.254, 0.218, 0.122, 0.097, -0.012, -0.109, -0.144, -0.137, -0.098, -0.1, -0.107, -0.081, -0.025, 0.092, 0.126, 0.136], [-0.116, 0.035, -0.091, -0.003, -0.007, -0.018, -0.039, -0.011, 0.003, -0.056, -0.133, -0.121, -0.164, -0.155, -0.195, -0.228, 0.236, 0.421, 0.431, 0.407, 0.337, 0.194, 0.053, -0.073, -0.077, -0.108, -0.107, -0.097, -0.092, -0.019, -0.001, -0.086], [-0.116, 0.065, -0.046, 0.001, 0.02, 0.122, 0.076, -0.069, -0.198, -0.299, -0.222, -0.091, -0.033, 0.129, 0.194, 0.283, -0.353, -0.092, -0.108, 0.114, 0.105, 0.353, 0.413, 0.189, -0.006, -0.087, -0.18, -0.219, -0.163, 0.043, 0.078, 0.103]], "setups": [{"id": "clay_100_h_front", "cls": "100%", "sed": "Clay", "pos": "Front", "test": true, "pc1": 14.22, "pc2": -2.02, "pc3": 1.18}, {"id": "clay_100_h_middle", "cls": "100%", "sed": "Clay", "pos": "Middle", "test": false, "pc1": 10.23, "pc2": 0.84, "pc3": 1.39}, {"id": "clay_100_h_rear", "cls": "100%", "sed": "Clay", "pos": "Rear", "test": false, "pc1": 5.39, "pc2": 1.16, "pc3": 0.5}, {"id": "clay_25_h_front", "cls": "25%", "sed": "Clay", "pos": "Front", "test": true, "pc1": -1.7, "pc2": 2.31, "pc3": -3.64}, {"id": "clay_25_h_middle", "cls": "25%", "sed": "Clay", "pos": "Middle", "test": false, "pc1": -1.25, "pc2": 1.99, "pc3": -1.73}, {"id": "clay_25_h_rear", "cls": "25%", "sed": "Clay", "pos": "Rear", "test": false, "pc1": -1.96, "pc2": 3.18, "pc3": -1.25}, {"id": "clay_50_h_front", "cls": "50%", "sed": "Clay", "pos": "Front", "test": false, "pc1": 3.03, "pc2": -0.5, "pc3": -3.58}, {"id": "clay_50_h_middle", "cls": "50%", "sed": "Clay", "pos": "Middle", "test": false, "pc1": 1.22, "pc2": 0.77, "pc3": -3.29}, {"id": "clay_50_h_rear", "cls": "50%", "sed": "Clay", "pos": "Rear", "test": true, "pc1": -0.0, "pc2": 0.99, "pc3": -1.35}, {"id": "clay_75_h_front", "cls": "75%", "sed": "Clay", "pos": "Front", "test": false, "pc1": 11.17, "pc2": -1.75, "pc3": -0.4}, {"id": "clay_75_h_middle", "cls": "75%", "sed": "Clay", "pos": "Middle", "test": true, "pc1": 6.79, "pc2": 0.23, "pc3": -2.19}, {"id": "clay_75_h_rear", "cls": "75%", "sed": "Clay", "pos": "Rear", "test": false, "pc1": 5.47, "pc2": 1.49, "pc3": -0.01}, {"id": "leaf_100_h_front", "cls": "100%", "sed": "Leaf", "pos": "Front", "test": false, "pc1": -1.69, "pc2": -4.55, "pc3": -1.6}, {"id": "leaf_100_h_middle", "cls": "100%", "sed": "Leaf", "pos": "Middle", "test": true, "pc1": -2.68, "pc2": -4.92, "pc3": -2.18}, {"id": "leaf_100_h_rear", "cls": "100%", "sed": "Leaf", "pos": "Rear", "test": false, "pc1": -2.83, "pc2": -2.53, "pc3": -0.92}, {"id": "leaf_25_h_front", "cls": "25%", "sed": "Leaf", "pos": "Front", "test": false, "pc1": -4.31, "pc2": 3.74, "pc3": 1.47}, {"id": "leaf_25_h_middle", "cls": "25%", "sed": "Leaf", "pos": "Middle", "test": true, "pc1": -0.22, "pc2": 2.83, "pc3": 0.77}, {"id": "leaf_25_h_rear", "cls": "25%", "sed": "Leaf", "pos": "Rear", "test": false, "pc1": -3.13, "pc2": 3.1, "pc3": 0.66}, {"id": "leaf_50_h_front", "cls": "50%", "sed": "Leaf", "pos": "Front", "test": true, "pc1": -2.89, "pc2": 1.0, "pc3": 3.27}, {"id": "leaf_50_h_middle", "cls": "50%", "sed": "Leaf", "pos": "Middle", "test": false, "pc1": 0.9, "pc2": 0.74, "pc3": 2.19}, {"id": "leaf_50_h_rear", "cls": "50%", "sed": "Leaf", "pos": "Rear", "test": false, "pc1": -1.88, "pc2": 0.96, "pc3": 0.79}, {"id": "leaf_75_h_front", "cls": "75%", "sed": "Leaf", "pos": "Front", "test": false, "pc1": -1.75, "pc2": -3.76, "pc3": 4.54}, {"id": "leaf_75_h_middle", "cls": "75%", "sed": "Leaf", "pos": "Middle", "test": false, "pc1": -1.26, "pc2": -2.61, "pc3": 3.92}, {"id": "leaf_75_h_rear", "cls": "75%", "sed": "Leaf", "pos": "Rear", "test": true, "pc1": -1.72, "pc2": -1.29, "pc3": 3.14}, {"id": "stone_100_h_front", "cls": "100%", "sed": "Stone", "pos": "Front", "test": false, "pc1": -4.16, "pc2": -2.88, "pc3": -2.87}, {"id": "stone_100_h_middle", "cls": "100%", "sed": "Stone", "pos": "Middle", "test": false, "pc1": -2.0, "pc2": -2.84, "pc3": -0.96}, {"id": "stone_100_h_rear", "cls": "100%", "sed": "Stone", "pos": "Rear", "test": true, "pc1": -4.12, "pc2": -0.67, "pc3": -0.1}, {"id": "stone_25_h_front", "cls": "25%", "sed": "Stone", "pos": "Front", "test": false, "pc1": -3.98, "pc2": 3.37, "pc3": 0.21}, {"id": "stone_25_h_middle", "cls": "25%", "sed": "Stone", "pos": "Middle", "test": false, "pc1": -0.77, "pc2": 2.0, "pc3": -0.15}, {"id": "stone_25_h_rear", "cls": "25%", "sed": "Stone", "pos": "Rear", "test": true, "pc1": -2.77, "pc2": 2.71, "pc3": 0.25}, {"id": "stone_50_h_front", "cls": "50%", "sed": "Stone", "pos": "Front", "test": false, "pc1": -0.38, "pc2": 1.0, "pc3": 1.49}, {"id": "stone_50_h_middle", "cls": "50%", "sed": "Stone", "pos": "Middle", "test": true, "pc1": 0.68, "pc2": 0.2, "pc3": 1.51}, {"id": "stone_50_h_rear", "cls": "50%", "sed": "Stone", "pos": "Rear", "test": false, "pc1": -2.03, "pc2": 0.35, "pc3": 0.04}, {"id": "stone_75_h_front", "cls": "75%", "sed": "Stone", "pos": "Front", "test": true, "pc1": -2.39, "pc2": 0.12, "pc3": 0.32}, {"id": "stone_75_h_middle", "cls": "75%", "sed": "Stone", "pos": "Middle", "test": false, "pc1": -0.94, "pc2": -1.61, "pc3": -0.35}, {"id": "stone_75_h_rear", "cls": "75%", "sed": "Stone", "pos": "Rear", "test": false, "pc1": -3.08, "pc2": -1.66, "pc3": -0.11}], "stds": [2.43, 2.91, 3.26, 3.32, 3.6, 3.92, 4.28, 3.9, 3.78, 3.66, 3.74, 3.68, 3.39, 3.19, 2.92, 2.71, 1.64, 1.45, 2.08, 2.23, 2.19, 2.29, 2.66, 3.11, 4.01, 4.62, 5.36, 5.27, 5.09, 5.07, 4.88, 4.55]};
+const FREQS = [300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500,1600,1700,1800];
+const state = {tab:'scree', k:7, colorBy:'cls', yAxis:'pc2', pcIdx:0, scaled:true};
+
+const COLORS = {
+  cls: {'25%':'#440154','50%':'#31688e','75%':'#35b779','100%':'#fde725'},
+  sed: {'Clay':'#d97706','Leaf':'#16a34a','Stone':'#2563eb'},
+  pos: {'Front':'#e11d48','Middle':'#0284c7','Rear':'#16a34a'},
+  split: {'Train':'#16a34a','Test':'#2563eb'}
+};
+
+const TABS = {
+  why: {
+    name:'0 · Why PCA & Scaling',
+    title:'Step 0: Why StandardScaler comes before PCA (32 STFT bands)',
+    controls:()=>`
+      <button class="btn ${!state.scaled?'active':''}" onclick="setScaled(false)">Before StandardScaler (dB std)</button>
+      <button class="btn ${state.scaled?'active':''}" onclick="setScaled(true)">After StandardScaler (std = 1.0)</button>`,
+    explain:`
+      <h3 class="font-semibold">Why compress 32 STFT features?</h3>
+      <ul class="list-disc pl-5">
+        <li>Your 32 STFT bands are one smooth spectrum sampled every 100 Hz (<code>28</code> pairs have |r| ≥ 0.90).</li>
+        <li>With only <b>24 training setups</b>, 32 correlated columns cause overfitting and unstable linear weights.</li>
+      </ul>
+      <h3 class="font-semibold mt-3">Why StandardScaler first?</h3>
+      <p>Click the toggle to compare:</p>
+      <ul class="list-disc pl-5">
+        <li><b>Before scaling:</b> Late 1300–1500 Hz have std ≈ <code>5.1–5.4 dB</code>, while Late 400 Hz is only <code>1.45 dB</code>. Unscaled PCA would chase Late 1300 Hz just because its spread is largest.</li>
+        <li><b>After scaling:</b> Every band has <code>std = 1.0</code>, so PCA treats all frequencies fairly (fitted on <b>Train only</b>).</li>
+      </ul>`
+  },
+  scree: {
+    name:'1 · Scree Plot (32 → k)',
+    title:'Step 1: How many Principal Components (k) to keep',
+    controls:()=>`
+      <span class="text-xs text-[var(--muted-foreground)]">Keep k PCs:</span>
+      <input type="range" min="1" max="15" value="${state.k}" oninput="setK(this.value)" class="accent-[var(--primary)] w-32">
+      <span class="font-mono text-xs font-semibold">k = ${state.k}</span>
+      <button class="btn" onclick="setK(5)">90% (k=5)</button>
+      <button class="btn" onclick="setK(7)">95% (k=7)</button>`,
+    explain:`
+      <h3 class="font-semibold">Reading the Scree Plot</h3>
+      <p>PCA rotates the 32 standardized STFT features into 32 perpendicular axes ordered from most variance to least:</p>
+      <ul class="list-disc pl-5">
+        <li><b>PC1 alone</b> captures <b>52.8%</b> of all 32-feature variance.</li>
+        <li><b>PC1–PC3</b> capture <b>81.9%</b> — the curve flattens rapidly afterward.</li>
+        <li><b>5 PCs</b> reach <b>≥ 90%</b> (<code>91.2%</code>); <b>7 PCs</b> reach <b>≥ 95%</b> (<code>95.9%</code>); <b>6 PCs</b> have eigenvalue &gt; 1 (Kaiser rule).</li>
+      </ul>
+      <p class="mt-2">Drag the <b>k slider</b> to see how much information is kept vs. dropped when compressing <code>32 → k</code> features.</p>`
+  },
+  proj: {
+    name:'2 · 2D Projection (36 setups)',
+    title:'Step 2: All 36 setups projected onto PC1 vs PC2 / PC3 (hover any dot)',
+    controls:()=>`
+      <span class="text-xs text-[var(--muted-foreground)]">Color by:</span>
+      ${[['cls','Blockage'],['sed','Sediment'],['pos','Position'],['split','Train / Test']].map(([k,l])=>`<button class="btn ${state.colorBy===k?'active':''}" onclick="setColor('${k}')">${l}</button>`).join('')}
+      <span class="text-xs text-[var(--muted-foreground)] ml-2">Y-axis:</span>
+      ${['pc2','pc3'].map(y=>`<button class="btn ${state.yAxis===y?'active':''}" onclick="setY('${y}')">${y.toUpperCase()}</button>`).join('')}`,
+    explain:`
+      <h3 class="font-semibold">What the 2D map reveals</h3>
+      <p>Click the <b>Color by</b> buttons — this shows PCA's biggest strength and its biggest limitation:</p>
+      <ul class="list-disc pl-5">
+        <li><b>Color by Sediment:</b> <code>Clay</code> (orange) sits far to the right (<code>PC1 = +5 to +14</code>), while <code>Leaf</code> &amp; <code>Stone</code> sit on the left (<code>PC1 &lt; 0</code>).</li>
+        <li><b>Color by Blockage:</b> Inside Porous (left), <code>25% → 100%</code> moves smoothly <b>top to bottom along PC2</b>! Inside Clay, it moves diagonally right &amp; down.</li>
+        <li><b>Why?</b> PCA is <b>unsupervised</b> — it maximizes total variance, so <code>PC1</code> mixes <i>sediment loudness</i> with <i>blockage</i>.</li>
+      </ul>`
+  },
+  load: {
+    name:'3 · Loadings (What PCs mean)',
+    title:'Step 3: PC Loadings — which frequencies drive each Principal Component',
+    controls:()=>`
+      <span class="text-xs text-[var(--muted-foreground)]">Select PC:</span>
+      ${[0,1,2,3,4].map(i=>`<button class="btn ${state.pcIdx===i?'active':''}" onclick="setPC(${i})">PC${i+1} (${PCA_DATA.evr[i]}%)</button>`).join('')}`,
+    explain:`
+      <h3 class="font-semibold">How to read Loadings</h3>
+      <p>Each PC is a weighted sum: <code>PC = Σ w_f · x_f</code>. Positive weights push the PC up; negative push it down.</p>
+      <ul class="list-disc pl-5">
+        <li><b>PC1 (52.8%):</b> All 32 weights are positive (<code>+0.10 to +0.22</code>) → measures <b>overall loudness</b> (why <code>Clay</code> is far right).</li>
+        <li><b>PC2 (17.4%):</b> Early is <b>negative</b> (<code>-0.26</code>) and Late is <b>positive</b> (<code>+0.31</code>) → measures <b>Late minus Early</b> contrast (separates blockage levels!).</li>
+        <li><b>PC3 (11.7%):</b> Early low vs. high frequency <b>spectral tilt</b>.</li>
+      </ul>`
+  },
+  pipe: {
+    name:'4 · Pipeline & Why Set E Won',
+    title:'Step 4: Leakage-free PCA inside CV (Set C) vs. Early + ToF (Set E)',
+    controls:()=>'',
+    explain:`
+      <h3 class="font-semibold">No Data Leakage</h3>
+      <p>In Section 10.8, <code>StandardScaler → PCA(k)</code> is placed inside the <code>Pipeline</code>, so the mean, std, and PC axes are re-fitted on the <b>16 training setups</b> of every CV fold.</p>
+      <h3 class="font-semibold mt-3">Why Set E is preferred over PCA (Set C)</h3>
+      <ul class="list-disc pl-5">
+        <li><b>Unsupervised blindness:</b> PCA keeps the directions with largest variance (heavily driven by <code>Clay vs Porous</code> and <code>Late 800–1300 Hz</code> sediment noise), not the directions best for blockage.</li>
+        <li><b>Interpretability:</b> Keeping real frequencies (<code>Early 300–600 Hz + ToF</code> in <code>Set E</code>) lets us inspect physical weights directly.</li>
+      </ul>`
+  }
+};
+
+function renderVisual(){
+  const el = document.getElementById('visual');
+  if(state.tab==='why'){
+    const W=680, H=270, pad={l:45,r:15,t:20,b:55};
+    const vals = state.scaled ? Array(32).fill(1.0) : PCA_DATA.stds;
+    const maxV = state.scaled ? 1.5 : 6.0;
+    const bw = (W-pad.l-pad.r)/32;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full max-w-[740px] h-auto">`;
+    [0, maxV/2, maxV].forEach(v=>{
+      const y = H-pad.b - (v/maxV)*(H-pad.t-pad.b);
+      svg += `<line x1="${pad.l}" y1="${y}" x2="${W-pad.r}" y2="${y}" stroke="var(--border)" stroke-dasharray="3,3"/>`;
+      svg += `<text x="${pad.l-6}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--muted-foreground)">${v.toFixed(1)}</text>`;
+    });
+    vals.forEach((v,i)=>{
+      const x = pad.l + i*bw + 1.5;
+      const h = (v/maxV)*(H-pad.t-pad.b);
+      const y = H-pad.b - h;
+      const col = i<16 ? '#0284c7' : '#d97706';
+      const lbl = (i<16?'E':'L') + FREQS[i%16];
+      svg += `<rect x="${x}" y="${y}" width="${Math.max(bw-3,4)}" height="${h}" rx="2" fill="${col}" opacity="0.88"><title>${lbl}: std = ${v}</title></rect>`;
+      if(i%2===0) svg += `<text x="${x+bw/2}" y="${H-pad.b+14}" text-anchor="middle" font-size="10" fill="var(--muted-foreground)" transform="rotate(-45 ${x+bw/2} ${H-pad.b+14})">${lbl}</text>`;
+    });
+    svg += `<line x1="${pad.l+16*bw}" y1="${pad.t}" x2="${pad.l+16*bw}" y2="${H-pad.b}" stroke="var(--foreground)" stroke-width="1.5" stroke-dasharray="4,3"/>`;
+    svg += `<text x="${pad.l+8*bw}" y="${pad.t+12}" text-anchor="middle" font-size="12" font-weight="600" fill="#0284c7">EARLY (16 bands)</text>`;
+    svg += `<text x="${pad.l+24*bw}" y="${pad.t+12}" text-anchor="middle" font-size="12" font-weight="600" fill="#d97706">LATE (16 bands)</text>`;
+    svg += `</svg>`;
+    el.innerHTML = svg;
+  } else if(state.tab==='scree'){
+    const W=680, H=280, pad={l:45,r:45,t:24,b:40}, nShow=15;
+    const evr = PCA_DATA.evr.slice(0,nShow);
+    const cum = []; evr.reduce((a,b,i)=>cum[i]=a+b, 0);
+    const bw = (W-pad.l-pad.r)/nShow;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full max-w-[740px] h-auto">`;
+    [0,25,50,75,95,100].forEach(v=>{
+      const y = H-pad.b - (v/100)*(H-pad.t-pad.b);
+      svg += `<line x1="${pad.l}" y1="${y}" x2="${W-pad.r}" y2="${y}" stroke="${v===95?'#ef4444':'var(--border)'}" stroke-dasharray="${v===95?'4,3':'2,3'}"/>`;
+      svg += `<text x="${pad.l-6}" y="${y+4}" text-anchor="end" font-size="11" fill="${v===95?'#ef4444':'var(--muted-foreground)'}">${v}%</text>`;
+    });
+    const kx = pad.l + state.k*bw;
+    svg += `<rect x="${pad.l}" y="${pad.t}" width="${kx-pad.l}" height="${H-pad.t-pad.b}" fill="var(--primary)" opacity="0.08"/>`;
+    svg += `<line x1="${kx}" y1="${pad.t}" x2="${kx}" y2="${H-pad.b}" stroke="var(--primary)" stroke-width="2" stroke-dasharray="4,3"/>`;
+    evr.forEach((v,i)=>{
+      const x = pad.l + i*bw + 4;
+      const h = (v/100)*(H-pad.t-pad.b);
+      const y = H-pad.b - h;
+      const kept = i < state.k;
+      svg += `<rect x="${x}" y="${y}" width="${bw-8}" height="${h}" rx="3" fill="${kept?'#2563eb':'rgba(127,127,127,0.35)'}"><title>PC${i+1}: ${v}% (cum: ${cum[i].toFixed(1)}%, eig: ${PCA_DATA.eig[i]})</title></rect>`;
+      svg += `<text x="${x+(bw-8)/2}" y="${H-pad.b+15}" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">${i+1}</text>`;
+    });
+    const pts = cum.map((c,i)=>`${pad.l + i*bw + bw/2},${H-pad.b - (c/100)*(H-pad.t-pad.b)}`).join(' ');
+    svg += `<polyline points="${pts}" fill="none" stroke="#d97706" stroke-width="2.5"/>`;
+    cum.forEach((c,i)=>{
+      const cx = pad.l + i*bw + bw/2, cy = H-pad.b - (c/100)*(H-pad.t-pad.b);
+      svg += `<circle cx="${cx}" cy="${cy}" r="${i+1===state.k?5.5:3.5}" fill="${i+1===state.k?'#ef4444':'#d97706'}"><title>PC1..${i+1}: ${c.toFixed(1)}%</title></circle>`;
+    });
+    svg += `<text x="${W/2}" y="${H-6}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Principal Component (1 to 15 of 32)</text>`;
+    svg += `</svg>`;
+    el.innerHTML = svg;
+  } else if(state.tab==='proj'){
+    const W=680, H=340, pad={l:52,r:20,t:24,b:44};
+    const yk = state.yAxis;
+    const xs = PCA_DATA.setups.map(s=>s.pc1), ys = PCA_DATA.setups.map(s=>s[yk]);
+    const xmin = -6, xmax = 16, ymin = -6, ymax = 6;
+    const sx = v => pad.l + ((v-xmin)/(xmax-xmin))*(W-pad.l-pad.r);
+    const sy = v => H-pad.b - ((v-ymin)/(ymax-ymin))*(H-pad.t-pad.b);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full max-w-[740px] h-auto">`;
+    svg += `<line x1="${sx(0)}" y1="${pad.t}" x2="${sx(0)}" y2="${H-pad.b}" stroke="var(--border)" stroke-width="1.5"/>`;
+    svg += `<line x1="${pad.l}" y1="${sy(0)}" x2="${W-pad.r}" y2="${sy(0)}" stroke="var(--border)" stroke-width="1.5"/>`;
+    [-4,0,4,8,12].forEach(v=>svg += `<text x="${sx(v)}" y="${H-pad.b+16}" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">${v}</text>`);
+    [-4,-2,0,2,4].forEach(v=>svg += `<text x="${pad.l-8}" y="${sy(v)+4}" text-anchor="end" font-size="11" fill="var(--muted-foreground)">${v}</text>`);
+    PCA_DATA.setups.forEach(s=>{
+      const key = state.colorBy==='split' ? (s.test?'Test':'Train') : s[state.colorBy];
+      const col = COLORS[state.colorBy][key];
+      const cx = sx(s.pc1), cy = sy(s[yk]);
+      svg += `<circle cx="${cx}" cy="${cy}" r="${s.test?7:6}" fill="${col}" stroke="var(--foreground)" stroke-width="${s.test?2:0.8}" opacity="0.9">
+        <title>${s.id} (${s.test?'TEST':'Train'})\nPC1=${s.pc1}, ${yk.toUpperCase()}=${s[yk]}</title></circle>`;
+    });
+    const leg = Object.entries(COLORS[state.colorBy]);
+    leg.forEach(([lbl,col],i)=>{
+      const lx = pad.l + i*95;
+      svg += `<circle cx="${lx}" cy="12" r="5" fill="${col}" stroke="var(--foreground)" stroke-width="0.6"/>`;
+      svg += `<text x="${lx+9}" y="16" font-size="12" fill="var(--foreground)">${lbl}</text>`;
+    });
+    svg += `<text x="${W/2}" y="${H-6}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">PC1 (${PCA_DATA.evr[0]}% variance)</text>`;
+    svg += `<text x="14" y="${H/2}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)" transform="rotate(-90 14 ${H/2})">${yk.toUpperCase()} (${PCA_DATA.evr[yk==='pc2'?1:2]}%)</text>`;
+    svg += `</svg>`;
+    el.innerHTML = svg;
+  } else if(state.tab==='load'){
+    const W=680, H=280, pad={l:50,r:20,t:24,b:44};
+    const w = PCA_DATA.loadings[state.pcIdx];
+    const early = w.slice(0,16), late = w.slice(16,32);
+    const sx = i => pad.l + (i/15)*(W-pad.l-pad.r);
+    const sy = v => H-pad.b - ((v+0.45)/0.90)*(H-pad.t-pad.b);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full max-w-[740px] h-auto">`;
+    [-0.4,-0.2,0,0.2,0.4].forEach(v=>{
+      svg += `<line x1="${pad.l}" y1="${sy(v)}" x2="${W-pad.r}" y2="${sy(v)}" stroke="${v===0?'var(--foreground)':'var(--border)'}" stroke-dasharray="${v===0?'':'3,3'}"/>`;
+      svg += `<text x="${pad.l-8}" y="${sy(v)+4}" text-anchor="end" font-size="11" fill="var(--muted-foreground)">${v.toFixed(1)}</text>`;
+    });
+    const ptsE = early.map((v,i)=>`${sx(i)},${sy(v)}`).join(' ');
+    const ptsL = late.map((v,i)=>`${sx(i)},${sy(v)}`).join(' ');
+    svg += `<polyline points="${ptsE}" fill="none" stroke="#0284c7" stroke-width="2.5"/>`;
+    svg += `<polyline points="${ptsL}" fill="none" stroke="#d97706" stroke-width="2.5" stroke-dasharray="6,4"/>`;
+    FREQS.forEach((f,i)=>{
+      svg += `<circle cx="${sx(i)}" cy="${sy(early[i])}" r="3.5" fill="#0284c7"><title>Early ${f}Hz: ${early[i]}</title></circle>`;
+      svg += `<rect x="${sx(i)-3}" y="${sy(late[i])-3}" width="6" height="6" fill="#d97706"><title>Late ${f}Hz: ${late[i]}</title></rect>`;
+      if(i%2===0) svg += `<text x="${sx(i)}" y="${H-pad.b+16}" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">${f}</text>`;
+    });
+    svg += `<circle cx="${pad.l+10}" cy="12" r="4" fill="#0284c7"/><text x="${pad.l+18}" y="16" font-size="12" fill="var(--foreground)">Early window (solid)</text>`;
+    svg += `<rect x="${pad.l+160}" y="8" width="8" height="8" fill="#d97706"/><text x="${pad.l+173}" y="16" font-size="12" fill="var(--foreground)">Late window (dashed)</text>`;
+    svg += `<text x="${W/2}" y="${H-6}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Frequency (Hz)</text>`;
+    svg += `</svg>`;
+    el.innerHTML = svg;
+  } else {
+    el.innerHTML = `
+      <div class="space-y-3 text-sm">
+        <div class="p-3 rounded-lg bg-[var(--secondary)] font-mono text-xs overflow-x-auto">
+          Fold Train (16 setups) ──▶ StandardScaler.fit() ──▶ PCA(k).fit() ──▶ Model.fit()<br>
+          Fold Val   (8 setups)  ──▶ StandardScaler.transform() ──▶ PCA(k).transform() ──▶ Model.predict()
+        </div>
+        <table class="w-full text-xs border-collapse border border-[var(--border)]">
+          <tr class="bg-[var(--secondary)]"><th class="p-2 border border-[var(--border)] text-left">Feature Set</th><th class="p-2 border border-[var(--border)] text-left">Inputs</th><th class="p-2 border border-[var(--border)] text-left">How it handles redundancy</th><th class="p-2 border border-[var(--border)] text-left">Pros / Cons</th></tr>
+          <tr><td class="p-2 border border-[var(--border)]"><b>Set C (PCA)</b></td><td class="p-2 border border-[var(--border)]">k PCs (e.g. 7)</td><td class="p-2 border border-[var(--border)]">Rotates 32 STFT into orthogonal PCs</td><td class="p-2 border border-[var(--border)]">Uncorrelated, but mixes sediment/position into top PCs; hard to interpret</td></tr>
+          <tr><td class="p-2 border border-[var(--border)]"><b>Set E (Early + ToF)</b></td><td class="p-2 border border-[var(--border)]">17 real features</td><td class="p-2 border border-[var(--border)]">Drops noisy Late window; Ridge/SVR handles correlation</td><td class="p-2 border border-[var(--border)]">Keeps physical frequencies (300–600 Hz); best CV &amp; Test score (0.804 F1)</td></tr>
+        </table>
+      </div>`;
+  }
+}
+
+function renderStats(){
+  const cumK = PCA_DATA.evr.slice(0,state.k).reduce((a,b)=>a+b,0);
+  const box = (l,v,s)=>`<div class="rounded-lg p-2 border border-[var(--border)]"><div class="text-xs text-[var(--muted-foreground)]">${l}</div><div class="text-lg font-bold tabular-nums">${v}</div><div class="text-xs text-[var(--muted-foreground)]">${s}</div></div>`;
+  document.getElementById('stats').innerHTML =
+    box('Input STFT', '32 features', '16 early + 16 late') +
+    box('Selected k', `${state.k} PCs`, `${(32/state.k).toFixed(1)}× compression`) +
+    box('Variance Kept', `${cumK.toFixed(1)}%`, `${(100-cumK).toFixed(1)}% dropped`) +
+    box('Fitted On', '24 Train setups', '0 test setups touched');
+}
+
+function render(){
+  const T = TABS[state.tab];
+  document.getElementById('tabs').innerHTML = Object.entries(TABS).map(([k,t])=>`<button class="tab ${state.tab===k?'active':''}" onclick="setTab('${k}')">${t.name}</button>`).join('');
+  document.getElementById('title').textContent = T.title;
+  document.getElementById('controls').innerHTML = T.controls();
+  document.getElementById('explain').innerHTML = T.explain;
+  renderVisual(); renderStats();
+}
+function setTab(k){state.tab=k;render()}
+function setScaled(v){state.scaled=v;render()}
+function setK(v){state.k=+v;render()}
+function setColor(c){state.colorBy=c;render()}
+function setY(y){state.yAxis=y;render()}
+function setPC(i){state.pcIdx=i;render()}
+render();
+</script>
+</body>
+</html>
